@@ -57,6 +57,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const signedIn = useDesk((s) => s.signedIn);
   const liveStatusVenue = useDesk((s) => s.live.status);
   const heartbeatAgeMs = useDesk((s) => s.heartbeatAgeMs);
+  const workerState = useDesk((s) => s.workerState);
+  const workerDataDir = useDesk((s) => s.workerDataDir);
   const setKilled = useDesk((s) => s.setKilled);
   const alerts = useDesk((s) => s.alerts);
   const markAlertsRead = useDesk((s) => s.markAlertsRead);
@@ -225,8 +227,17 @@ export function Shell({ children }: { children: ReactNode }) {
           )}
           {source === "server-offline" && (
             <div className="mb-4 rounded-lg border border-danger bg-danger-soft px-4 py-3 text-sm">
-              The desk worker is offline{heartbeatAgeMs != null ? ` (last seen ${Math.round(heartbeatAgeMs / 1000)}s ago)` : ""}. Numbers below are the last saved state.
-              Restart it with <span className="font-mono">npm run worker</span>.
+              {workerState === "slow" ? (
+                <>
+                  <b>The worker is running but your desk has not been saved for {heartbeatAgeMs != null ? `${Math.round(heartbeatAgeMs / 1000)}s` : "a while"}.</b> Numbers below are the last saved state.
+                  {workerDataDir ? <> It is using the data folder <span className="font-mono">{workerDataDir}</span>. The website must use the same folder (<span className="font-mono">HELIOS_DATA_DIR</span>), and the worker log will show any failing step.</> : null}
+                </>
+              ) : (
+                <>
+                  <b>The desk worker is offline{heartbeatAgeMs != null ? ` (last saved ${heartbeatAgeMs >= 120_000 ? `${Math.round(heartbeatAgeMs / 60_000)} min` : `${Math.round(heartbeatAgeMs / 1000)}s`} ago)` : ""}.</b> Numbers below are the last saved state.
+                  {mode === "auto" ? " Auto is still switched on and will resume by itself the moment the worker is back." : ""} Start it with <span className="font-mono">npm run worker</span>, or run it under pm2/systemd so it restarts itself (see DEPLOY.md).
+                </>
+              )}
             </div>
           )}
           {(killed || circuitKind) && (

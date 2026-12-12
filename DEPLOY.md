@@ -154,3 +154,12 @@ Controls shows each limit's live usage and what blocks a signal. The two that mo
 The web app and the worker are separate. The worker is what trades and records prices, so after `git pull`/unzip run `npm install && npm run build`, then restart the web service **and** the worker (`systemctl restart helio-web helio-worker`, or your own unit names). The Analysis and Signals pages show a "Feed health" card that says "Old worker" if the worker is still on an old build.
 
 Trading pace (Limits page): Selective / Balanced (default) / Active. Balanced acts from 0.75 sd in the last half of a window; Selective is the original strict behaviour.
+
+## "Worker offline" on the site while the worker is running
+
+The site and the worker only talk through files in `HELIOS_DATA_DIR`. Both processes must use the **same folder**. The site's red banner now says which case you are in:
+
+- *worker is offline*: no sign of the worker process at all. Start it, ideally under systemd (above) or pm2 (`ecosystem.config.cjs`) so it restarts itself.
+- *worker is running but your desk has not been saved*: the process is alive but writing somewhere else, or a step keeps failing. The banner shows the folder the worker uses; compare it with the website's `HELIOS_DATA_DIR`, and check `journalctl -u helios-worker -n 100`.
+
+`GET /healthz` returns the same facts (`newestSaveAgeSec`, `workerPulseAgeSec`, `workerDataDir`, `webDataDir`) and an HTTP 503 when the desk has stopped saving. Point an uptime monitor at it.

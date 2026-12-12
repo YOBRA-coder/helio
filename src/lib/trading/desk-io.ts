@@ -7,7 +7,41 @@ import { mkdir, readdir, readFile, rename, stat, unlink, writeFile, appendFile, 
 import { join } from "node:path";
 import type { DeskCommand, DeskCore } from "./types.ts";
 
-export const HEARTBEAT_STALE_MS = 20_000;
+/** A saved desk older than this means the worker is not keeping it up. 45s rides out one slow network step without a false alarm. */
+export const HEARTBEAT_STALE_MS = 45_000;
+/** The worker process itself reports in this often, whether or not a trading step is slow. */
+export const PULSE_FRESH_MS = 15_000;
+
+export interface WorkerPulse {
+  at: number;
+  startedAt: number;
+  pid: number;
+  dataDir: string;
+  desks: number;
+  lastStepOkAt: number;
+}
+
+/** worker-pulse.json: proof the worker PROCESS is alive and which data folder it is using. */
+export async function writePulse(root: string, pulse: WorkerPulse) {
+  await mkdir(root, { recursive: true });
+  await writeAtomic(join(root, "worker-pulse.json"), JSON.stringify(pulse));
+}
+
+export async function readPulse(root: string): Promise<WorkerPulse | null> {
+  try {
+    const p = JSON.parse(await readFile(join(root, "worker-pulse.json"), "utf8")) as WorkerPulse;
+    return p && typeof p.at === "number" ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+/** up: saving normally. slow: the process is alive but this desk has not saved lately. down: no sign of the worker. */
+export function workerState(deskAgeMs: number | null, pulseAgeMs: number | null): "up" | "slow" | "down" {
+  if (deskAgeMs != null && deskAgeMs < HEARTBEAT_STALE_MS) return "up";
+  if (pulseAgeMs != null && pulseAgeMs < PULSE_FRESH_MS) return "slow";
+  return "down";
+}
 
 export function dataDir(env: Record<string, string | undefined> = process.env) {
   return env.HELIOS_DATA_DIR?.trim() || join(process.cwd(), "data");

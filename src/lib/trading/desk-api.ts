@@ -9,6 +9,10 @@ export interface DeskView {
   /** true when `since` matched: nothing but the liveness fields below is filled in */
   unchanged?: boolean;
   alive: boolean;
+  /** up / slow (process alive, this desk not saving) / down */
+  workerState?: "up" | "slow" | "down";
+  /** where the worker says its data folder is; shown when it is running but this desk is stale */
+  workerDataDir?: string | null;
   heartbeatAgeMs: number | null;
   workerStartedAt: number | null;
   tapeAt: number;
@@ -42,7 +46,7 @@ const viewCache = new Map<string, { rev: string; parts: Pick<DeskView, "workerVe
 export const getDesk = createServerFn({ method: "GET" })
   .validator((input: { since?: string } | undefined) => ({ since: typeof input?.since === "string" ? input.since : undefined }))
   .handler(async ({ data }): Promise<DeskView> => {
-    const { readSnapshotCached, HEARTBEAT_STALE_MS } = await import("./desk-io.ts");
+    const { readSnapshotCached, HEARTBEAT_STALE_MS, readPulse, workerState, dataDir } = await import("./desk-io.ts");
     const sess = await import("../accounts/session.server.ts");
     const { summarize, evaluateGate, powerNote, calibrationNote, DEFAULT_GATE } = await import("./trial.ts");
     const { STARTING_CASH } = await import("./engine.ts");
@@ -61,9 +65,12 @@ export const getDesk = createServerFn({ method: "GET" })
     const { snap, rev } = hit;
     const age = snap.heartbeat > 0 ? now - snap.heartbeat : null;
     const alive = age != null && age < HEARTBEAT_STALE_MS;
+    const pulse = alive ? null : await readPulse(dataDir());
+    const ws = workerState(age, pulse ? now - pulse.at : null);
+    const extra = { workerState: ws, workerDataDir: pulse?.dataDir ?? null };
     if (data.since && data.since === rev) {
       return {
-        rev, unchanged: true, alive, heartbeatAgeMs: age, workerStartedAt: snap.workerStartedAt, tapeAt: snap.tapeAt, quotesAt: snap.quotesAt,
+        rev, unchanged: true, alive, ...extra, heartbeatAgeMs: age, workerStartedAt: snap.workerStartedAt, tapeAt: snap.tapeAt, quotesAt: snap.quotesAt,
         feedError: snap.feedError, lastCommandNote: snap.lastCommandNote, workerVersion: snap.workerVersion, health: snap.health ?? null, core: null, trial: null, liveEnv: snap.liveEnv, signedIn: true, now,
       };
     }
@@ -94,7 +101,7 @@ export const getDesk = createServerFn({ method: "GET" })
       };
       viewCache.set(dir, cached);
     }
-    return { rev, alive, heartbeatAgeMs: age, ...cached.parts, signedIn: true, now };
+    return { rev, alive, ...extra, heartbeatAgeMs: age, ...cached.parts, signedIn: true, now };
   });
 
 export const sendCommand = createServerFn({ method: "POST" })

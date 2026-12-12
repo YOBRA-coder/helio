@@ -1,14 +1,14 @@
 # Replace desk.example.com with your domain (its DNS A record must point at this server).
 helio.yobbytech.com {
-	encode zstd gzip
+        encode zstd gzip
 
-	# Hashed build assets never change: let browsers keep them forever.
-	@assets path /assets/*
-	header @assets Cache-Control "public, max-age=31536000, immutable"
+        # Hashed build assets never change: let browsers keep them forever.
+        @assets path /assets/*
+        header @assets Cache-Control "public, max-age=31536000, immutable"
 
-	reverse_proxy 127.0.0.1:3000 {
-		flush_interval -1
-	}
+        reverse_proxy 127.0.0.1:3000 {
+                flush_interval -1
+        }
 }
 
 hifi.yobbytech.com {
@@ -20,9 +20,8 @@ yobbyfx.yobbytech.com {
     reverse_proxy 127.0.0.1:8085
 }
 
-portal.yobbytech.com {
-    reverse_proxy 127.0.0.1:8086
+patteconservation.org, www.patteconservation.org, portal.patteconservation.org {
+        encode gzip
+        reverse_proxy 127.0.0.1:8086
 }
-
-
 

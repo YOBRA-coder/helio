@@ -21,6 +21,8 @@ export interface DeskState extends DeskCore {
   workerVersion: string | null;
   health: import("./desk-io.ts").WorkerHealth | null;
   heartbeatAgeMs: number | null;
+  workerState: "up" | "slow" | "down";
+  workerDataDir: string | null;
   commandNote: string | null;
   liveStatus: "idle" | "loading" | "ok" | "error";
   liveError: string | null;
@@ -104,6 +106,21 @@ function localTrial(core: DeskCore, now: number): DeskState["trial"] {
 
 const noEnv = { enabled: false, hasKey: false, hasFunder: false, hasOwnerToken: false };
 
+/**
+ * One stale poll is not an outage: a slow step or a page opening a moment after a save can look stale for a second.
+ * Only after this many stale polls in a row (about 10 s) does the screen say the worker is offline.
+ */
+const OFFLINE_AFTER_POLLS = 3;
+let staleStreak = 0;
+function sourceFor(alive: boolean): DeskSource {
+  if (alive) {
+    staleStreak = 0;
+    return "server";
+  }
+  staleStreak += 1;
+  return staleStreak >= OFFLINE_AFTER_POLLS ? "server-offline" : "server";
+}
+
 export const useDesk = create<DeskState>((set, get) => ({
   ...makeCore(0),
   theme: "orchard",
@@ -114,6 +131,8 @@ export const useDesk = create<DeskState>((set, get) => ({
   workerVersion: null,
   health: null,
   heartbeatAgeMs: null,
+  workerState: "up",
+  workerDataDir: null,
   commandNote: null,
   liveStatus: "idle",
   liveError: null,
@@ -149,8 +168,10 @@ export const useDesk = create<DeskState>((set, get) => ({
       if (view.unchanged) {
         // the worker has not saved since the last poll: refresh only what changes between saves
         set({
-          source: view.alive ? "server" : "server-offline",
+          source: sourceFor(view.alive),
           workerAlive: view.alive,
+          workerState: view.workerState ?? "up",
+          workerDataDir: view.workerDataDir ?? null,
           workerVersion: view.workerVersion ?? null,
           health: view.health ?? null,
           heartbeatAgeMs: view.heartbeatAgeMs,
@@ -174,8 +195,10 @@ export const useDesk = create<DeskState>((set, get) => ({
           ...(hold?.mode ? { mode: hold.mode } : {}),
           ...(hold?.gateBasis ? { gateBasis: hold.gateBasis } : {}),
           ...(hold?.killed != null ? { killed: hold.killed } : {}),
-          source: alive ? "server" : "server-offline",
+          source: sourceFor(alive),
           workerAlive: alive,
+          workerState: view.workerState ?? "up",
+          workerDataDir: view.workerDataDir ?? null,
           workerVersion: view.workerVersion ?? null,
           health: view.health ?? null,
           heartbeatAgeMs: view.heartbeatAgeMs,

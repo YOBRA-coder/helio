@@ -109,3 +109,17 @@ test("segments: a confident loser is blocked, a confident winner is sized up, sm
   assert.deepEqual(readSegment(stats, "4h", 0.7), { scale: 1, block: null }, "5 trades prove nothing");
   assert.deepEqual(readSegment(stats, "5m", 0.9), { scale: 1, block: null }, "unseen segment is untouched");
 });
+
+import { HEARTBEAT_STALE_MS, PULSE_FRESH_MS, readPulse, workerState, writePulse } from "./desk-io.ts";
+
+test("worker state tells a dead worker from one that is running but not saving", async () => {
+  assert.equal(workerState(5_000, null), "up");
+  assert.equal(workerState(HEARTBEAT_STALE_MS - 1, null), "up", "one slow step is not an outage");
+  assert.equal(workerState(60_000, 3_000), "slow", "process alive, desk stale: wrong folder or a failing step");
+  assert.equal(workerState(60_000, PULSE_FRESH_MS + 1), "down");
+  assert.equal(workerState(null, null), "down");
+  const dir = await mkdtemp(join(tmpdir(), "helios-"));
+  assert.equal(await readPulse(dir), null);
+  await writePulse(dir, { at: T0, startedAt: T0 - 5, pid: 1, dataDir: dir, desks: 2, lastStepOkAt: T0 });
+  assert.equal((await readPulse(dir))?.desks, 2);
+});

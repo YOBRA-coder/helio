@@ -17,3 +17,10 @@
 ## Verify before trusting
 - Weather network code (Kalshi/Polymarket/Open-Meteo/NWS endpoints and field names) could not be run from the build sandbox. Parsers are unit-tested on realistic shapes; the first live scan is the real test. Check the "Settles on" station against each market's rules.
 - Run `npm test`. 8 platform tests in `scripts/` (og/PWA head injection) fail; they are in files this upgrade does not touch.
+
+## 0.7.1 (worker liveness)
+- Worker writes `worker-pulse.json` every 3 s on its own timer. The site now distinguishes **up**, **slow** (process alive, this desk not saving; shows the worker's data folder) and **down**. Stale window raised 20 s -> 45 s, and "offline" appears only after ~10 s of consecutive stale polls.
+- One banner instead of two when the worker is down (and it says Auto resumes by itself).
+- BTC reference price falls back through Coinbase, Coinbase Exchange, Kraken, Bitstamp before raising "reference print unavailable".
+- `/healthz` reports pulse age and both data folders. `ecosystem.config.cjs` (pm2) added; DEPLOY.md explains the shared `HELIOS_DATA_DIR`.
+- Fixed in 0.7.1: the 0.7 weather runner used a TypeScript constructor shorthand that the worker's Node runtime rejects, which stopped the worker from starting. Do not deploy the first 0.7 zip.

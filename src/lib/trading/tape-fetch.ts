@@ -164,18 +164,31 @@ export function asRecord(value: unknown): Record<string, unknown> | null {
 export async function loadTape(): Promise<TapePayload> {
   const fetchedAt = Date.now();
   let spot: number | null = null;
+  let spotSource = "Coinbase BTC-USD";
   let error: string | null = null;
   const markets: TapeMarket[] = [];
   const seen = new Set<string>();
 
-  try {
-    const spotJson = asRecord(await getJson("https://api.coinbase.com/v2/prices/BTC-USD/spot"));
-    const data = asRecord(spotJson?.data);
-    const amount = num(data?.amount, NaN);
-    spot = Number.isFinite(amount) ? amount : null;
-  } catch {
-    error = "BTC reference print unavailable";
+  // Several public price sources in turn: one rate limit or one blocked address must not blind the desk.
+  const sources: Array<[string, () => Promise<number>]> = [
+    ["Coinbase", async () => num(asRecord(asRecord(await getJson("https://api.coinbase.com/v2/prices/BTC-USD/spot"))?.data)?.amount, NaN)],
+    ["Coinbase Exchange", async () => num(asRecord(await getJson("https://api.exchange.coinbase.com/products/BTC-USD/ticker"))?.price, NaN)],
+    ["Kraken", async () => num((asRecord(asRecord(asRecord(await getJson("https://api.kraken.com/0/public/Ticker?pair=XBTUSD"))?.result)?.XXBTZUSD)?.c as unknown[] | undefined)?.[0], NaN)],
+    ["Bitstamp", async () => num(asRecord(await getJson("https://www.bitstamp.net/api/v2/ticker/btcusd/"))?.last, NaN)],
+  ];
+  for (const [name, read] of sources) {
+    try {
+      const amount = await read();
+      if (Number.isFinite(amount) && amount > 1000) {
+        spot = amount;
+        spotSource = name;
+        break;
+      }
+    } catch {
+      /* try the next source */
+    }
   }
+  if (spot == null) error = "BTC reference print unavailable (Coinbase, Coinbase Exchange, Kraken and Bitstamp all failed)";
 
   try {
     const min = new Date(fetchedAt - 90_000).toISOString();
@@ -230,7 +243,7 @@ export async function loadTape(): Promise<TapePayload> {
 
   return {
     spot,
-    spotSource: "Coinbase BTC-USD",
+    spotSource: spot != null && spotSource !== "Coinbase" ? `${spotSource} BTC-USD` : "Coinbase BTC-USD",
     fetchedAt,
     markets: markets.slice(0, 36),
     error,

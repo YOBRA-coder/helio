@@ -424,7 +424,7 @@ test("live orders fail closed when the location is blocked or unknown", async ()
   assert.equal(unknown.status, "rejected");
 });
 
-test("max stake can be set as low as $5 and trades size to it", () => {
+test("max stake can be set as low as $5 and trades size to it (floor is now $1 for small demo accounts)", () => {
   let s = applyTape(makeCore(T0), tape(T0, 0.3), { "poly-m1": 100_000 }, T0);
   s = applyCommand(s, { type: "updateRisk", risk: { ...s.risk, maxStake: 5, minStake: 5, minEdge: 0 } } as never, T0);
   assert.equal(s.risk.maxStake, 5);
@@ -433,14 +433,14 @@ test("max stake can be set as low as $5 and trades size to it", () => {
   const placed = s.signals.filter((x) => x.status === "executed");
   for (const x of placed) assert.ok(x.stake <= 5.0001);
   const tooSmall = applyCommand(s, { type: "updateRisk", risk: { ...s.risk, maxStake: 0.2 } } as never, T0);
-  assert.equal(tooSmall.risk.maxStake, 5);
+  assert.equal(tooSmall.risk.maxStake, 1, "clamped to the new $1 floor");
 });
 
 test("min stake never exceeds max stake, and older saves without it get the default", async () => {
   const { sanitizeRisk, hydrateCore } = await import("./ledger.ts");
   const { DEFAULT_RISK } = await import("./engine.ts");
   assert.equal(sanitizeRisk({ ...DEFAULT_RISK, maxStake: 10, minStake: 50 }).minStake, 10);
-  assert.equal(sanitizeRisk({ ...DEFAULT_RISK, minStake: 1 }).minStake, 5);
+  assert.equal(sanitizeRisk({ ...DEFAULT_RISK, minStake: 0.2 }).minStake, 1, "floor is $1 so a $20 demo account can trade");
   const old = { ...DEFAULT_RISK } as Record<string, unknown>;
   delete old.minStake;
   assert.equal(hydrateCore({ ...makeCore(T0), risk: old }, T0).risk.minStake, DEFAULT_RISK.minStake);

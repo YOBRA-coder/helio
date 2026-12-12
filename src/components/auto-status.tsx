@@ -28,7 +28,7 @@ export function useAutoHealth(): AutoHealth {
   const problems: string[] = [];
   if (killed) problems.push("The emergency stop is on, so nothing is being placed.");
   if (circuit) problems.push(circuitMessage(circuit as "daily" | "drawdown" | "reconcile"));
-  if (source === "server-offline") problems.push("The desk worker is offline. Auto cannot place anything until it is back.");
+  // worker offline is explained once, in the banner at the top of the desk: no second red box repeating it
   // Without a server desk for this account the "desk" is a copy running inside this browser tab: it stops when the tab closes.
   if (source === "local") problems.push("Auto is running inside this browser tab only, so it stops when you close the app. Your account's server desk has not started yet. Check that the worker is running (npm run worker, or the worker container), then reload.");
   const cool = coolOffReason(scores, now || Date.now());

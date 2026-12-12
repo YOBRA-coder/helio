@@ -4,7 +4,7 @@
  */
 import { AccountStore } from "../src/lib/accounts/store.ts";
 import { hasMasterKey } from "../src/lib/accounts/crypto.ts";
-import { dataDir } from "../src/lib/trading/desk-io.ts";
+import { dataDir, writePulse } from "../src/lib/trading/desk-io.ts";
 import { Hub } from "../src/lib/trading/hub.ts";
 
 const root = dataDir();
@@ -25,6 +25,12 @@ setInterval(() => {
     process.exit(1);
   }
 }, 15_000);
+
+const startedAt = Date.now();
+// Independent of the trading loop: says "this process is alive" even while a slow network call holds up a step.
+setInterval(() => {
+  void writePulse(root, { at: Date.now(), startedAt, pid: process.pid, dataDir: root, desks: hub.size, lastStepOkAt: lastOk }).catch(() => {});
+}, 3_000);
 
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {

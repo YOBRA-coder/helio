@@ -3,7 +3,7 @@
  * desk recently, 503 when it has gone quiet, so you hear about a dead worker before a missed trading day.
  * It reveals no account data: only counts and ages.
  */
-import { readdir, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 interface Ev {
@@ -11,7 +11,7 @@ interface Ev {
   req: { method: string };
 }
 
-const STALE_MS = 60_000;
+const STALE_MS = 45_000;
 
 export default async function healthMiddleware(event: Ev, next: () => unknown | Promise<unknown>): Promise<unknown> {
   if (event.url.pathname !== "/healthz" || (event.req.method ?? "GET").toUpperCase() !== "GET") return next();
@@ -34,8 +34,17 @@ export default async function healthMiddleware(event: Ev, next: () => unknown | 
     /* no users folder yet */
   }
   const ageSec = newest ? Math.round((now - newest) / 1000) : null;
+  let pulseAgeSec: number | null = null;
+  let workerDataDir: string | null = null;
+  try {
+    const p = JSON.parse(await readFile(join(root, "worker-pulse.json"), "utf8")) as { at: number; dataDir?: string };
+    pulseAgeSec = Math.round((now - p.at) / 1000);
+    workerDataDir = p.dataDir ?? null;
+  } catch {
+    /* worker has never reported */
+  }
   const ok = desks === 0 || (ageSec != null && ageSec * 1000 < STALE_MS);
-  return new Response(JSON.stringify({ ok, desks, newestSaveAgeSec: ageSec, staleAfterSec: STALE_MS / 1000 }), {
+  return new Response(JSON.stringify({ ok, desks, newestSaveAgeSec: ageSec, workerPulseAgeSec: pulseAgeSec, workerDataDir, webDataDir: root, staleAfterSec: STALE_MS / 1000 }), {
     status: ok ? 200 : 503,
     headers: { "content-type": "application/json", "cache-control": "no-store" },
   });

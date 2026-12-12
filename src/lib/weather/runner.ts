@@ -24,7 +24,12 @@ export class WeatherRunner {
   private file: WeatherFile | null = null;
   private busy = false;
   private last = 0;
-  constructor(private dir: string, private now: () => number) {}
+  private dir: string;
+  private now: () => number;
+  constructor(dir: string, now: () => number) {
+    this.dir = dir;
+    this.now = now;
+  }
 
   async tick(opts: { auto: boolean; killed: boolean }) {
     if (this.busy || this.now() - this.last < WEATHER_SCAN_MS) return;
