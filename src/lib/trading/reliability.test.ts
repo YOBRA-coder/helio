@@ -123,3 +123,38 @@ test("worker state tells a dead worker from one that is running but not saving",
   await writePulse(dir, { at: T0, startedAt: T0 - 5, pid: 1, dataDir: dir, desks: 2, lastStepOkAt: T0 });
   assert.equal((await readPulse(dir))?.desks, 2);
 });
+
+import type { WeatherBetRow } from "./types.ts";
+
+const wbet = (over: Partial<WeatherBetRow> = {}): WeatherBetRow => ({ id: "w1", platform: "kalshi", marketId: "m1", resultKey: "m1", title: "t", city: "New York", date: "2026-12-12", bucket: "44–46°", side: "no", price: 0.4, fee: 0.01, quantity: 50, cost: 20.5, pModel: 0.2, pMarket: 0.6, pUsed: 0.5, edge: 0.1, at: T0, status: "open", yesWon: null, pnl: 0, settledAt: null, ...over });
+
+test("weather bets live in the one shared account: cash, equity, exposure and the kill switch all apply", async () => {
+  const { equityOf, exposureOf } = await import("./ledger.ts");
+  let core = makeCore(T0);
+  const start = core.cash;
+  core = applyCommand(core, { type: "weatherPlace", bet: wbet() }, T0);
+  assert.equal(core.cash, start - 20.5, "paid from the same cash as BTC trades");
+  assert.equal(equityOf(core.cash, core.positions, core.orders, core.weatherBets), start, "an open bet is carried at cost, equity does not jump");
+  assert.equal(exposureOf(core.positions, core.orders, core.weatherBets), 20.5, "counts against the shared exposure limit");
+  assert.equal(applyCommand(core, { type: "weatherPlace", bet: wbet({ id: "w2" }) }, T0).weatherBets?.length, 1, "no second bet on the same market");
+  assert.equal(applyCommand({ ...makeCore(T0), killed: true }, { type: "weatherPlace", bet: wbet() }, T0).weatherBets?.length, 0, "kill switch blocks it");
+  assert.equal(applyCommand(makeCore(T0), { type: "weatherPlace", bet: wbet({ cost: 99_999 }) }, T0).weatherBets?.length, 0, "cannot spend more than the account has");
+  const won = applyCommand(core, { type: "weatherSettle", id: "w1", yesWon: false }, T0 + 1);
+  assert.equal(won.cash, start - 20.5 + 50, "a No bet pays out when Yes loses");
+  assert.equal(won.weatherBets?.[0].pnl, 29.5);
+  const lost = applyCommand(core, { type: "weatherSettle", id: "w1", yesWon: true }, T0 + 1);
+  assert.equal(lost.cash, start - 20.5);
+  assert.equal(lost.weatherBets?.[0].pnl, -20.5);
+  assert.equal(applyCommand(lost, { type: "weatherSettle", id: "w1", yesWon: false }, T0 + 2).cash, lost.cash, "settles only once");
+  assert.equal(resetTrialCore(core, T0 + 3).weatherBets?.length, 0, "a fresh trial clears them with everything else");
+  assert.equal(hydrateCore(JSON.parse(JSON.stringify(core)), T0).weatherBets?.length, 1, "survives a save and reload");
+});
+
+test("a weather loss feeds the same drawdown breaker as a BTC loss", () => {
+  let core = makeCore(T0);
+  core = { ...core, risk: { ...core.risk, drawdownLimit: 10 } };
+  core = applyCommand(core, { type: "weatherPlace", bet: wbet({ cost: 40, quantity: 80 }) }, T0);
+  core = applyCommand(core, { type: "weatherSettle", id: "w1", yesWon: true }, T0 + 1);
+  core = tickCore(core, { now: T0 + 2, spot: 0, sim: false });
+  assert.equal(core.circuitKind, "drawdown");
+});

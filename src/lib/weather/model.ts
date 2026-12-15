@@ -64,7 +64,7 @@ const pInt = (t: number, mu: number, s: number) => normalCdf((t + 0.5 - mu) / s)
 export function buildDist(inp: ForecastInput): Dist | null {
   const m = inp.members.filter((x) => Number.isFinite(x));
   if (m.length < 3) return null;
-  let mu = mean(m) + (inp.bias ?? 0);
+  const mu = mean(m) + (inp.bias ?? 0);
   // ensembles are over-confident: inflate their spread, then never go below the real-world error floor
   let sigma = Math.max(sd(m) * 1.25, sigmaFloor(inp.daysAhead));
   const hasObs = inp.maxSoFar != null && Number.isFinite(inp.maxSoFar) && inp.daysAhead <= 0;

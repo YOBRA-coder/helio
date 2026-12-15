@@ -22,7 +22,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { MODEL_VERSION, THEMES } from "@/lib/trading/engine";
+import { APP_VERSION, MODEL_VERSION, THEMES } from "@/lib/trading/engine";
 import { remain } from "@/lib/trading/format";
 import { reloadApp, useInstall, useUpdateAvailable } from "@/components/pwa";
 import { useDesk } from "@/lib/trading/store";
@@ -87,7 +87,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </span>
             <span className="min-w-0">
               <span className="block text-sm font-semibold tracking-tight">Helios Desk</span>
-              <span className="block text-xs text-muted">BTC trader · {MODEL_VERSION}</span>
+              <span className="block text-xs text-muted">BTC trader · {MODEL_VERSION} · app {APP_VERSION}</span>
             </span>
           </Link>
           <div className="ml-auto flex items-center gap-2">

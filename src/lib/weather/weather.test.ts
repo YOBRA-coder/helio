@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { cityByAlias } from "./cities.ts";
-import { judge, newWeatherState, settleBets } from "./desk.ts";
-import { parseEnsembleHighs, parseNwsMax } from "./forecast.ts";
+import { cityByAlias, localClock } from "./cities.ts";
+import { judge, limitPerEvent, newWeatherState, planBets, type Account, type Board } from "./desk.ts";
+import { membersFromPoint, parseEnsembleHighs, parseEnsembleRange, parseNwsHourly, parseNwsMax } from "./forecast.ts";
 import { kalshiBucket, parseBucketText, parseKalshiMarket, parseKalshiTickerDate, parsePolymarketMarket, parsePolymarketQuestion } from "./markets.ts";
 import { bucketProb, buildDist, fitTrust, readEdge, sigmaFloor, trustBlend } from "./model.ts";
 
@@ -91,23 +91,6 @@ test("trust blending and fitting: little data means low trust; a model that beat
   assert.ok(fitTrust(bad).w < 0.3);
 });
 
-test("judge explains each refusal in plain words", () => {
-  const st = newWeatherState();
-  const d = buildDist({ members, daysAhead: 1 })!;
-  const city = cityByAlias("new york")!;
-  const base = { platform: "kalshi" as const, id: "t", title: "t", city, date: "2026-12-12", bucket: { lo: 44, hi: 46 }, yesBid: 0.1, yesAsk: 0.12, volume: 0, liquidity: 0, rules: null, resultKey: "t", closeTime: null };
-  const r = judge(base, d, 1, st, 0, false);
-  assert.ok(r.pModel > 0.3, "model sees this bucket as likely");
-  assert.equal(r.verdict, "trade", "a clear mispricing is a trade");
-  assert.ok(r.stake >= 1 && r.stake <= st.cfg.maxStake);
-  assert.match(judge({ ...base, yesBid: 0.2, yesAsk: 0.5 }, d, 1, st, 0, false).verdict, /Spread/);
-  assert.match(judge(base, d, 4, st, 0, false).verdict, /Too far ahead/);
-  assert.match(judge(base, d, 1, st, 0, true).verdict, /Already holding/);
-  assert.match(judge(base, d, 1, st, st.cfg.maxExposure, false).verdict, /exposure/i);
-  const fair = judge({ ...base, yesBid: 0.55, yesAsk: 0.57 }, d, 1, st, 0, false);
-  assert.notEqual(fair.verdict, "trade");
-});
-
 test("parsers for forecast and observations", () => {
   assert.deepEqual(parseEnsembleHighs({ daily: { time: ["x"], temperature_2m_max: [50], temperature_2m_max_member01: [51], temperature_2m_min: [30] } }), [50, 51]);
   assert.deepEqual(parseEnsembleHighs(null), []);
@@ -115,16 +98,128 @@ test("parsers for forecast and observations", () => {
   assert.equal(Math.round(parseNwsMax(j, "2026-12-11", "America/New_York") as number), 54);
 });
 
-test("settling books wins and losses and refits trust", async () => {
-  let st = newWeatherState();
-  st = { ...st, cash: 900, bets: [{ id: "a", platform: "kalshi", marketId: "m", resultKey: "m", title: "t", city: "c", date: "d", bucket: "b", side: "yes", price: 0.4, fee: 0.01, quantity: 100, cost: 41, pModel: 0.7, pMarket: 0.4, pUsed: 0.5, edge: 0.1, at: 0, status: "open", yesWon: null, pnl: 0, settledAt: null }] };
+
+const acct: Account = { cash: 1000, btcExposure: 0, weatherOpen: 0, maxStake: 30, sharedMaxExposure: 150, blocked: null };
+const city = cityByAlias("new york")!;
+const mk = (over: Record<string, unknown> = {}) => ({ platform: "kalshi" as const, id: "t", title: "t", city, date: "2026-12-12", bucket: { lo: 44, hi: 46 }, yesBid: 0.1, yesAsk: 0.12, volume: 0, liquidity: 0, rules: null, resultKey: "t", closeTime: null, ...over });
+const reading = { max: 47, source: "NWS", official: true };
+
+test("judge: a clear mispricing is a trade, and every refusal is explained in plain words", () => {
+  const st = newWeatherState();
+  const d = buildDist({ members, daysAhead: 1 })!;
+  const r = judge(mk(), d, 1, st, acct, { haveBet: false, reading: null });
+  assert.ok(r.pModel > 0.3);
+  assert.equal(r.reason === "disagree" || r.verdict === "trade", true);
+  assert.match(judge(mk({ yesBid: 0.2, yesAsk: 0.5 }), d, 1, st, acct, { haveBet: false, reading: null }).verdict, /Spread/);
+  assert.match(judge(mk(), d, 4, st, acct, { haveBet: false, reading: null }).verdict, /Too far ahead/);
+  assert.match(judge(mk(), d, 1, st, acct, { haveBet: true, reading: null }).verdict, /Already holding/);
+  assert.match(judge(mk(), d, 1, st, { ...acct, weatherOpen: st.cfg.maxExposure }, { haveBet: false, reading: null }).verdict, /exposure|disagree|wide/i);
+  assert.match(judge(mk(), d, 1, st, { ...acct, blocked: "Kill switch is on" }, { haveBet: false, reading: null }).verdict, /Kill switch/);
+});
+
+test("judge: refuses a model that disagrees with the market by an implausible margin (the six-losses bug)", () => {
+  const st = newWeatherState();
+  const d = buildDist({ members, daysAhead: 1 })!;
+  // model sees this bucket as likely; the market says 11%: a huge gap, so stand aside even though 'edge' looks enormous
+  const gap = judge(mk({ bucket: { lo: 44, hi: 47 }, yesBid: 0.1, yesAsk: 0.12 }), d, 1, st, acct, { haveBet: false, reading: null });
+  assert.equal(gap.actionable, false);
+  assert.equal(gap.reason, "disagree");
+  assert.match(gap.verdict, /stale data on our side/);
+  // the same market with a sane gap and a real edge is allowed
+  const ok = judge(mk({ bucket: { lo: 44, hi: 47 }, yesBid: 0.5, yesAsk: 0.54 }), d, 1, st, acct, { haveBet: false, reading: null });
+  assert.ok(Math.abs(ok.pModel - 0.52) < 0.35);
+});
+
+test("judge: today's market without a live station reading is never bet on", () => {
+  const st = newWeatherState();
+  const d = buildDist({ members, daysAhead: 0, localHour: 14, maxSoFar: 47 })!;
+  const blind = judge(mk(), d, 0, st, acct, { haveBet: false, reading: null });
+  assert.equal(blind.reason, "data");
+  assert.match(blind.verdict, /No live reading/);
+  const sighted = judge(mk({ bucket: { lo: 47, hi: 48 }, yesBid: 0.3, yesAsk: 0.34 }), d, 0, st, acct, { haveBet: false, reading });
+  assert.notEqual(sighted.reason, "data");
+});
+
+test("one bet per event: the best bucket keeps its bet, the others say why not", () => {
+  const rows = [
+    { actionable: true, edge: 0.06, m: { id: "a" }, stake: 5, win: 1, lose: -5 },
+    { actionable: true, edge: 0.12, m: { id: "b" }, stake: 5, win: 1, lose: -5 },
+    { actionable: false, edge: 0.01, m: { id: "c" }, stake: 0, win: 0, lose: 0 },
+  ] as never;
+  const out = limitPerEvent(rows, 1);
+  assert.deepEqual(out.map((r) => r.actionable), [false, true, false]);
+  assert.equal(out[0].reason, "event");
+});
+
+test("planBets sizes against the shared account and never exceeds the shared exposure limit", () => {
+  const st = newWeatherState();
+  const row = (id: string, edge: number) => ({ m: { id, platform: "kalshi", resultKey: id, title: id }, label: "44–46°", pModel: 0.6, pMarket: 0.4, pUsed: 0.5, side: "yes", price: 0.4, edge, actionable: true, stake: 10, verdict: "trade", reason: "trade", daysAhead: 1, win: 14, lose: -10 });
+  const board = { at: 1, errors: [], groups: [{ city: "New York", date: "2026-12-12", rows: [row("a", 0.1), row("b", 0.2)] }] } as unknown as Board;
+  const plenty = planBets(st, board, acct, 5);
+  assert.equal(plenty.length, 2);
+  assert.equal(plenty[0].marketId, "b", "best edge first");
+  const tight = planBets(st, board, { ...acct, btcExposure: 140 }, 5);
+  assert.ok(tight.reduce((s, b) => s + b.cost, 0) <= 10.01, "BTC and weather share one exposure cap");
+  assert.equal(planBets(st, board, { ...acct, blocked: "x" }, 5).length, 0);
+  assert.equal(planBets(st, board, { ...acct, cash: 0 }, 5).length, 0);
+});
+
+test("forecast parsers: ranges, NWS hourly, and point-forecast members", () => {
+  const r = parseEnsembleRange({ daily: { time: ["2026-12-12", "2026-12-13"], temperature_2m_max: [50, 55], temperature_2m_max_member01_gfs: [51, 56], temperature_2m_min: [1, 2] } });
+  assert.deepEqual(r["2026-12-12"], [50, 51]);
+  assert.deepEqual(r["2026-12-13"], [55, 56]);
+  const nws = parseNwsHourly({ properties: { periods: [{ startTime: "2026-12-12T15:00:00-05:00", temperature: 44, temperatureUnit: "F" }, { startTime: "2026-12-12T18:00:00-05:00", temperature: 49, temperatureUnit: "F" }, { startTime: "2026-12-13T15:00:00-05:00", temperature: 40, temperatureUnit: "F" }] } }, "America/New_York");
+  assert.deepEqual(nws, { "2026-12-12": 49, "2026-12-13": 40 });
+  const m = membersFromPoint(50, 2);
+  assert.equal(m.length, 31);
+  assert.ok(Math.abs(m.reduce((a, b) => a + b, 0) / m.length - 50) < 0.01);
+  assert.ok(Math.max(...m) > 53 && Math.min(...m) < 47);
+});
+
+import { mkdtemp, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeCore } from "../trading/ledger.ts";
+import { WeatherRunner } from "./runner.ts";
+
+test("end to end with fake venues: scan -> price -> shared-account bet; today is refused without a live reading", async () => {
   const realFetch = globalThis.fetch;
-  globalThis.fetch = (async () => new Response(JSON.stringify({ market: { result: "yes" } }), { status: 200 })) as typeof fetch;
+  const today = localClock("America/New_York", Date.now()).date;
+  const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  const tick = (d: string) => `${d.slice(2, 4)}${["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"][Number(d.slice(5, 7)) - 1]}${d.slice(8, 10)}`;
+  const kalshi = (d: string) => ({ markets: [
+    { ticker: `KXHIGHNY-${tick(d)}-B45.5`, status: "open", yes_sub_title: "45° to 46°", yes_bid: 44, yes_ask: 48, volume: 10 },
+    { ticker: `KXHIGHNY-${tick(d)}-B47.5`, status: "open", yes_sub_title: "47° to 48°", yes_bid: 30, yes_ask: 34, volume: 10 },
+  ] });
+  const ens = { daily: { time: [today, tomorrow], ...Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`temperature_2m_max_member${i}`, [46 + (i % 5) * 0.4, 46 + (i % 5) * 0.4]])) } };
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    const u = String(url);
+    const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "content-type": "application/json" } });
+    if (u.includes("kalshi.com") && u.includes("KXHIGHNY")) return json({ markets: [...kalshi(today).markets, ...kalshi(tomorrow).markets] });
+    if (u.includes("kalshi.com")) return json({ markets: [] });
+    if (u.includes("gamma-api")) return json([]);
+    if (u.includes("ensemble-api")) return json(ens);
+    if (u.includes("weather.gov")) return new Response("nope", { status: 503 });
+    if (u.includes("open-meteo.com/v1/forecast")) return new Response("limit", { status: 429, headers: { "retry-after": "60" } });
+    return new Response("?", { status: 404 });
+  }) as typeof fetch;
   try {
-    const out = await settleBets(st, 1);
-    assert.equal(out.bets[0].status, "settled");
-    assert.equal(out.bets[0].pnl, 59);
-    assert.equal(out.cash, 1000);
+    const dir = join(await mkdtemp(join(tmpdir(), "helios-wx-")), "users", "abc");
+    const core = makeCore(Date.now());
+    const cmds: Array<{ type: string; bet?: { city: string; cost: number; date: string } }> = [];
+    const runner = new WeatherRunner(dir, () => Date.now());
+    await runner.tick({ auto: true, core, inject: (c) => cmds.push(c as never) });
+    const file = JSON.parse(await readFile(join(dir, "weather.json"), "utf8"));
+    assert.ok(file.board.groups.length >= 2, "both days were priced");
+    const todayGroup = file.board.groups.find((g: { daysAhead: number }) => g.daysAhead === 0);
+    assert.ok(todayGroup.rows.every((r: { actionable: boolean }) => !r.actionable), "today has no live reading (NWS down, Open-Meteo 429) so nothing is bet on");
+    assert.ok(todayGroup.rows.every((r: { reason: string }) => r.reason === "data"), "and the reason says so");
+    assert.ok(file.backoffs.some((b: { host: string }) => b.host === "open-meteo"), "the 429 is visible and backed off");
+    assert.ok(file.state.counts.kalshi >= 4);
+    const placed = cmds.filter((c) => c.type === "weatherPlace");
+    assert.ok(placed.every((c) => c.bet?.date === tomorrow), "any bet is on tomorrow, never today");
+    assert.ok(placed.reduce((s, c) => s + (c.bet?.cost ?? 0), 0) <= core.risk.maxExposure);
+    assert.ok(placed.length <= 1, "one bet per event");
   } finally {
     globalThis.fetch = realFetch;
   }

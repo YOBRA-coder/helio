@@ -40,10 +40,11 @@ function DeskHome() {
   const openList = positions.filter((p) => p.status === "open").sort((a, b) => a.endAt - b.endAt);
   const reserved = orders.filter((o) => o.status === "open").reduce((sum, o) => sum + o.debit, 0);
   const marks = positions.filter((p) => p.status === "open").reduce((sum, p) => sum + p.quantity * p.lastMark, 0);
-  const equity = cash + reserved + marks;
+  const weatherOpen = (useDesk((s) => s.weatherBets) ?? []).filter((w) => w.status === "open").reduce((sum, w) => sum + w.cost, 0);
+  const equity = cash + reserved + marks + weatherOpen;
   const exposure = positions
     .filter((p) => p.status === "open")
-    .reduce((sum, p) => sum + p.quantity * p.averageCost, 0) + reserved;
+    .reduce((sum, p) => sum + p.quantity * p.averageCost, 0) + reserved + weatherOpen;
   const pending = signals.filter((s) => s.status === "pending");
   const latestBlock = signals.find((s) => s.status === "blocked" || s.status === "expired");
   const approve = useDesk((s) => s.approve);

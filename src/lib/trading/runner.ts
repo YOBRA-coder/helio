@@ -81,6 +81,8 @@ export class DeskRunner {
   private lastCtx = 0;
   private lastReconcile = 0;
   private lastPersist = 0;
+  /** commands from inside the worker (the weather desk) that skip the file queue */
+  private injected: DeskCommand[] = [];
   private journaled = new Set<string>();
   private busy = new Set<string>();
   private lastAlertAt = 0;
@@ -204,6 +206,11 @@ export class DeskRunner {
   }
 
   /** Called every second. Network refreshes run in the background; the tick itself is synchronous. */
+  /** Queue a command from inside the worker; it is applied at the start of the next step. */
+  inject(cmd: DeskCommand) {
+    this.injected.push(cmd);
+  }
+
   async step() {
     const now = this.deps.now();
     const d = this.deps;
@@ -341,7 +348,7 @@ export class DeskRunner {
     }
 
     // commands
-    const cmds = await d.drainCommands();
+    const cmds = [...this.injected.splice(0), ...(await d.drainCommands())];
     for (const cmd of cmds) await this.apply(cmd);
     if (cmds.length || restored) await d.saveSettings?.(this.core).catch(() => {});
 

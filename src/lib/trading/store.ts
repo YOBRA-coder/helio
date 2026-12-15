@@ -61,7 +61,7 @@ export interface DeskState extends DeskCore {
 const CORE_KEYS: Array<keyof DeskCore> = [
   "risk", "mode", "gateBasis", "killed", "cash", "simMarkets", "liveMarkets", "signals", "orders", "fills", "positions", "alerts",
   "audit", "curve", "dayKey", "dayStartEquity", "peakEquity", "circuitKind", "reconcileNote", "spot", "spotSource",
-  "spots", "spotDtMs", "tickCount", "scores", "blend", "hist", "context", "trialStartedAt", "live", "startingCash", "circuitAt",
+  "spots", "spotDtMs", "tickCount", "scores", "blend", "hist", "context", "trialStartedAt", "live", "startingCash", "circuitAt", "weatherBets",
 ];
 
 function pickCore(s: DeskState): DeskCore {

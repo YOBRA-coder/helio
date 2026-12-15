@@ -254,7 +254,7 @@ export class Hub {
     }
     for (const t of this.tenants.values()) {
       // never awaited: a slow weather API must not slow the BTC desk
-      void t.weather?.tick({ auto: t.runner.core.mode === "auto", killed: t.runner.core.killed });
+      void t.weather?.tick({ auto: t.runner.core.mode === "auto", core: t.runner.core, inject: (cmd) => t.runner.inject(cmd) });
     }
     await Promise.all(
       [...this.tenants.values()].map((t) =>

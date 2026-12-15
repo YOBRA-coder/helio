@@ -319,6 +319,33 @@ export interface BlendState {
   at: number;
 }
 
+/** A weather paper bet. It lives in the same account as every BTC trade: same cash, same limits, same kill switch. */
+export interface WeatherBetRow {
+  id: string;
+  platform: "kalshi" | "polymarket";
+  marketId: string;
+  resultKey: string;
+  title: string;
+  city: string;
+  date: string;
+  bucket: string;
+  side: "yes" | "no";
+  price: number;
+  fee: number;
+  quantity: number;
+  cost: number;
+  /** model probability of Yes, market mid, and the blended probability the bet was sized on */
+  pModel: number;
+  pMarket: number;
+  pUsed: number;
+  edge: number;
+  at: number;
+  status: "open" | "settled";
+  yesWon: boolean | null;
+  pnl: number;
+  settledAt: number | null;
+}
+
 export interface DeskCore {
   risk: RiskConfig;
   /** learned trust in the model versus the market price */
@@ -355,6 +382,8 @@ export interface DeskCore {
   live: LiveBook;
   /** paper account size this trial started with (older saves lack it: 10,000) */
   startingCash?: number;
+  /** weather paper bets, in the one shared account (see WeatherBetRow) */
+  weatherBets?: WeatherBetRow[];
   /** when the current drawdown/daily breaker tripped; lets a drawdown stop release itself after a cool-down */
   circuitAt?: number | null;
 }
@@ -401,6 +430,9 @@ export type DeskCommand =
   | { type: "resetTrial" }
   /** start a clean paper trial with this balance. scaleLimits sizes stake/exposure/loss limits to it (for small accounts). */
   | { type: "setBalance"; amount: number; scaleLimits?: boolean }
+  /** internal: the weather desk places/settles bets in the shared account. Never accepted from a browser. */
+  | { type: "weatherPlace"; bet: WeatherBetRow }
+  | { type: "weatherSettle"; id: string; yesWon: boolean }
   | { type: "liveSetStatus"; status: VenueStatus; confirm?: string }
   | { type: "liveUpdate"; auto?: boolean; maxStake?: number; maxExposure?: number; dailyLossLimit?: number }
   | { type: "liveSend"; signalId: string };

@@ -26,6 +26,8 @@ export function momentumProbability(baseP: number, spots: number[], spot: number
 }
 
 export const MODEL_VERSION = "helios-btc-0.6";
+/** The app build, shown in the header so you can tell which version a server is really running. */
+export const APP_VERSION = "0.8.0";
 /** Up/Down windows: wait this long after the open before trading (the open print and early noise dominate). */
 export const MAX_BELIEVABLE_EDGE = 0.08;
 export const ENTRY_FRACTION = 0.3;

@@ -33,7 +33,7 @@ export function useRadar(recent: ScoreRow[]): { rows: RadarRow[]; spot: number; 
       const hit = series.reduce((b, r) => (Math.abs(r[0] - target) < Math.abs(b[0] - target) ? r : b), series[0]);
       return Math.abs(hit[0] - target) <= 3000 ? hit[1] : null;
     })();
-    const exposure = exposureOf(d.positions, d.orders);
+    const exposure = exposureOf(d.positions, d.orders, d.weatherBets);
     const ordersLastHour = d.orders.filter((o) => now - o.submittedAt < 3_600_000 && (o.status === "open" || o.status === "filled")).length;
     const markets = overlayQuotes(d.liveMarkets.filter((m) => m.status === "open" && m.endAt > now && m.startAt <= now + 60_000), quotes);
     const circuit = d.circuitKind ? circuitMessage(d.circuitKind as "daily" | "drawdown" | "reconcile") : null;

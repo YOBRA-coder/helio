@@ -28,7 +28,11 @@ function BookPage() {
   // cash-based so it stays right even though the list below shows only the latest positions
   const marks = positions.filter((p) => p.status === "open").reduce((sum, p) => sum + p.quantity * p.lastMark, 0);
   const startCash = useDesk((s) => s.startingCash) ?? STARTING_CASH;
-  const totalPnl = cash + reserved + marks - startCash;
+  const weatherBets = useDesk((s) => s.weatherBets) ?? [];
+  // open weather bets are money still in play, carried at cost; settled ones are already in cash
+  const weatherOpen = weatherBets.filter((w) => w.status === "open").reduce((sum, w) => sum + w.cost, 0);
+  const weatherPnl = weatherBets.filter((w) => w.status === "settled").reduce((sum, w) => sum + w.pnl, 0);
+  const totalPnl = cash + reserved + marks + weatherOpen - startCash;
   const realized = totalPnl - unrealized;
 
   return (
@@ -50,7 +54,7 @@ function BookPage() {
         <Panel title="Unrealized · realized since reset">
           <p className="font-mono text-2xl tabular-nums">{signedMoney(unrealized)}</p>
           <p className="text-sm text-muted">Realized {signedMoney(realized)} · total {signedMoney(totalPnl)}</p>
-          <p className="mt-1 text-xs text-muted">Whole paper account, practice trades included. The Trial page counts real windows only.</p>
+          <p className="mt-1 text-xs text-muted">Whole paper account, practice trades included, and weather bets (settled weather {signedMoney(weatherPnl)}, {money(weatherOpen, 0)} still open). The Trial page counts real BTC windows only.</p>
         </Panel>
       </div>
       <div className="flex flex-wrap items-center gap-2">

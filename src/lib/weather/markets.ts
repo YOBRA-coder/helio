@@ -208,15 +208,20 @@ export async function fetchKalshiWeather(now: number): Promise<{ markets: Weathe
 export async function fetchPolymarketWeather(now: number): Promise<{ markets: WeatherMarket[]; error: string | null }> {
   const seen = new Map<string, WeatherMarket>();
   let lastError: string | null = null;
+  // Polymarket has no single stable "weather" listing, so several routes are tried and the results merged:
+  // tag listings plus text search for the market titles (public-search answers { events: [...] }).
   const urls = [
     "https://gamma-api.polymarket.com/events?closed=false&limit=200&tag_slug=weather",
     "https://gamma-api.polymarket.com/events?closed=false&limit=200&tag_slug=temperature",
-    "https://gamma-api.polymarket.com/events?closed=false&limit=100&slug_contains=highest-temperature",
+    "https://gamma-api.polymarket.com/events?closed=false&limit=200&tag_slug=daily-temperature",
+    "https://gamma-api.polymarket.com/public-search?q=highest%20temperature&events_status=active&limit_per_type=50",
+    "https://gamma-api.polymarket.com/public-search?q=temperature%20in&events_status=active&limit_per_type=50",
   ];
   for (const url of urls) {
     try {
-      const events = (await getJson(url)) as Array<{ markets?: Array<Record<string, unknown>> }>;
-      for (const ev of Array.isArray(events) ? events : []) {
+      const body = (await getJson(url)) as unknown;
+      const events = (Array.isArray(body) ? body : (body as { events?: unknown[] } | null)?.events ?? []) as Array<{ markets?: Array<Record<string, unknown>> }>;
+      for (const ev of events) {
         for (const raw of ev.markets ?? []) {
           const mk = parsePolymarketMarket(raw, now);
           if (mk && !seen.has(mk.id)) seen.set(mk.id, mk);

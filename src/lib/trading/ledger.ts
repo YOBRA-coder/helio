@@ -40,6 +40,7 @@ import type {
   ScoreRow,
   Signal,
   TickCtx,
+  WeatherBetRow,
 } from "./types.ts";
 
 export const ORDER_TTL_MS = 90_000;
@@ -97,6 +98,7 @@ export function makeCore(now = Date.now(), startingCash = STARTING_CASH): DeskCo
     killed: false,
     cash: startingCash,
     startingCash,
+    weatherBets: [],
     circuitAt: null,
     simMarkets: [],
     liveMarkets: [],
@@ -161,6 +163,7 @@ export function hydrateCore(raw: unknown, now = Date.now()): DeskCore {
     live: { ...defaultLiveBook(), ...(r.live ?? {}), orders: arr(r.live?.orders) },
     startingCash: Number.isFinite(r.startingCash) && (r.startingCash as number) >= 5 ? (r.startingCash as number) : STARTING_CASH,
     circuitAt: typeof r.circuitAt === "number" ? r.circuitAt : null,
+    weatherBets: Array.isArray(r.weatherBets) ? (r.weatherBets as WeatherBetRow[]).filter((b) => b && typeof b.id === "string" && Number.isFinite(b.cost)).slice(-800) : [],
     // A restart must never silently resume live trading.
     mode: r.mode === "auto" ? "auto" : "manual",
     gateBasis: r.gateBasis === "ctx" || r.gateBasis === "alt" ? r.gateBasis : "model",
@@ -204,12 +207,12 @@ export interface LimitRow {
  * How close the desk is to each limit right now. Powers the "why is nothing trading" panel on Controls.
  * Mirrors the gates the evaluators and circuit breakers actually use.
  */
-export function limitUsage(s: Pick<DeskCore, "risk" | "orders" | "positions" | "cash" | "dayStartEquity" | "peakEquity" | "scores" | "killed" | "circuitKind">, now: number): { rows: LimitRow[]; stops: string[] } {
+export function limitUsage(s: Pick<DeskCore, "risk" | "orders" | "positions" | "cash" | "weatherBets" | "dayStartEquity" | "peakEquity" | "scores" | "killed" | "circuitKind">, now: number): { rows: LimitRow[]; stops: string[] } {
   const { risk } = s;
   const hourOrders = s.orders.filter((o) => now - o.submittedAt < 3_600_000 && (o.status === "open" || o.status === "filled"));
   const oldest = hourOrders.reduce((m, o) => Math.min(m, o.submittedAt), Infinity);
-  const equity = equityOf(s.cash, s.positions, s.orders);
-  const exposure = exposureOf(s.positions, s.orders);
+  const equity = equityOf(s.cash, s.positions, s.orders, s.weatherBets);
+  const exposure = exposureOf(s.positions, s.orders, s.weatherBets);
   const dayLoss = Math.max(0, s.dayStartEquity - equity);
   const drawdown = Math.max(0, Math.max(s.peakEquity, equity) - equity);
   const free = Number.isFinite(oldest) ? Math.max(1, Math.ceil((oldest + 3_600_000 - now) / 60_000)) : 0;
@@ -259,16 +262,19 @@ export function limitUsage(s: Pick<DeskCore, "risk" | "orders" | "positions" | "
   return { rows, stops };
 }
 
-export function exposureOf(positions: Position[], orders: Order[]) {
+const openWeather = (w?: ReadonlyArray<WeatherBetRow>) => (w ?? []).filter((b) => b.status === "open").reduce((sum, b) => sum + b.cost, 0);
+
+export function exposureOf(positions: Position[], orders: Order[], weather?: ReadonlyArray<WeatherBetRow>) {
   const pos = positions.filter((p) => p.status === "open").reduce((sum, p) => sum + p.quantity * p.averageCost, 0);
   const reserved = orders.filter((o) => o.status === "open").reduce((sum, o) => sum + o.debit, 0);
-  return pos + reserved;
+  return pos + reserved + openWeather(weather);
 }
 
-export function equityOf(cash: number, positions: Position[], orders: Order[]) {
+export function equityOf(cash: number, positions: Position[], orders: Order[], weather?: ReadonlyArray<WeatherBetRow>) {
   const reserved = orders.filter((o) => o.status === "open").reduce((sum, o) => sum + o.debit, 0);
   const marks = positions.filter((p) => p.status === "open").reduce((sum, p) => sum + p.quantity * p.lastMark, 0);
-  return cash + reserved + marks;
+  // open weather bets are carried at what they cost until they settle: no invented gains or losses mid-way
+  return cash + reserved + marks + openWeather(weather);
 }
 
 export function findMarket(s: Pick<DeskCore, "simMarkets" | "liveMarkets">, id: string) {
@@ -669,7 +675,7 @@ export function tickCore(s: DeskCore, ctx: TickCtx): DeskCore {
   });
 
   // 6. equity, day roll, circuit breakers
-  const equity = equityOf(cash, positions, orders);
+  const equity = equityOf(cash, positions, orders, s.weatherBets);
   let dayKey = s.dayKey;
   let dayStartEquity = s.dayStartEquity;
   const key = new Date(now).toISOString().slice(0, 10);
@@ -752,7 +758,7 @@ export function tickCore(s: DeskCore, ctx: TickCtx): DeskCore {
       const held = positions.some((p) => p.marketId === market.id && p.status === "open");
       if (pending || recent || resting || held) continue;
       const opp = evaluateOpportunity(
-        market, spot, now, risk, cash, exposureOf(positions, orders), ordersLastHour, s.killed, circuit,
+        market, spot, now, risk, cash, exposureOf(positions, orders, s.weatherBets), ordersLastHour, s.killed, circuit,
         { vol, context, spots, spotDtMs, staleMs: ctx.spotAgeMs, blendW: s.blend.w, coolOff, feed: ctx.feed ?? null, lossStreak, segments: segmentRead },
       );
       const lastSame = signals.find((sig) => sig.marketId === market.id);
@@ -934,7 +940,7 @@ export function approveCore(s: DeskCore, signalId: string, now: number): DeskCor
   const touch = sig.side === "yes" ? market.yesAsk + s.risk.slippage : 1 - market.yesBid + s.risk.slippage;
   if (Math.abs(touch - sig.executablePrice) > DRIFT_LIMIT) return fail("Price moved beyond the approval threshold");
   const opp = evaluateOpportunity(
-    market, s.spot, now, s.risk, s.cash, exposureOf(s.positions, s.orders),
+    market, s.spot, now, s.risk, s.cash, exposureOf(s.positions, s.orders, s.weatherBets),
     s.orders.filter((o) => now - o.submittedAt < 3_600_000).length,
     s.killed, null, { vol: realizedVol(s.spots, s.spotDtMs), context: s.context },
   );
@@ -1039,6 +1045,31 @@ export function applyCommand(s: DeskCore, cmd: DeskCommand, now: number): DeskCo
         risk,
         startingCash: amount,
         audit: withAudit(fresh.audit, { id: uid("audit"), at: now, actor: "owner", action: "Demo balance set", detail: `New paper trial from $${amount.toFixed(2)}${cmd.scaleLimits ? " with limits sized to the balance" : ""}. History was cleared so profit and loss stay honest.` }),
+      };
+    }
+    case "weatherPlace": {
+      const b = cmd.bet;
+      const open = (s.weatherBets ?? []).some((x) => x.id === b.id || (x.status === "open" && x.marketId === b.marketId));
+      // every guard is checked again here, in the one place that owns the money
+      if (open || s.killed || s.circuitKind || !(b.cost > 0) || b.cost > s.cash + 1e-9) return s;
+      return {
+        ...s,
+        cash: Math.round((s.cash - b.cost) * 100) / 100,
+        weatherBets: [...(s.weatherBets ?? []), b].slice(-800),
+        audit: withAudit(s.audit, { id: uid("audit"), at: now, actor: "system", action: "Weather bet", detail: `${b.side === "yes" ? "Yes" : "No"} ${b.city} ${b.bucket} (${b.date}, ${b.platform}) · ${b.quantity.toFixed(1)} at ${Math.round(b.price * 100)}¢ · $${b.cost.toFixed(2)} from the shared account` }),
+      };
+    }
+    case "weatherSettle": {
+      const rows = s.weatherBets ?? [];
+      const b = rows.find((x) => x.id === cmd.id && x.status === "open");
+      if (!b) return s;
+      const wins = b.side === "yes" ? cmd.yesWon : !cmd.yesWon;
+      const payout = wins ? b.quantity : 0;
+      const pnl = Math.round((payout - b.cost) * 100) / 100;
+      return {
+        ...s,
+        cash: Math.round((s.cash + payout) * 100) / 100,
+        weatherBets: rows.map((x) => (x.id === b.id ? { ...x, status: "settled" as const, yesWon: cmd.yesWon, pnl, settledAt: now } : x)),
       };
     }
     case "flatten":

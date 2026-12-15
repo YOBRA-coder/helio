@@ -24,3 +24,18 @@
 - BTC reference price falls back through Coinbase, Coinbase Exchange, Kraken, Bitstamp before raising "reference print unavailable".
 - `/healthz` reports pulse age and both data folders. `ecosystem.config.cjs` (pm2) added; DEPLOY.md explains the shared `HELIOS_DATA_DIR`.
 - Fixed in 0.7.1: the 0.7 weather runner used a TypeScript constructor shorthand that the worker's Node runtime rejects, which stopped the worker from starting. Do not deploy the first 0.7 zip.
+
+## 0.8.0 (weather rebuilt, one account)
+**Why the first weather bets all lost.** Today's markets were priced from a full-day forecast without the readings already recorded at the station (the data requests were being rate-limited, HTTP 429), and the desk then trusted a model that disagreed with a liquid market by 50+ points. The market knew the day's high so far; the model did not.
+
+**One account.** Weather bets are now part of the BTC ledger (`DeskCore.weatherBets`): same cash, same Limits page caps (max stake, shared open-exposure cap), same daily-loss and drawdown breakers, same kill switch, Book and Desk totals include them. The separate $1,000 weather balance is gone. Going live: only the BTC Polymarket path exists; weather bets stay paper until a weather order path is built and tested (Kalshi would need its own account and keys).
+
+**Data.** One request per station covers four days (was one per city/day/platform), 45-minute cache saved to disk, 429 back-off honouring Retry-After, National Weather Service point forecast as a fallback, last-good forecast reused when everything is down, 4-minute station-reading cache, and the Weather page shows which source each forecast used and when a source is being rate-limited. Polymarket discovery tries tag listings plus text search.
+
+**Safer decisions.** Today's market needs a live station reading; model-vs-market gaps over 25 points are refused (and shown); one bet per event; price band, spread, fee and slippage as before; stake limited by min(Weather cap, Limits max stake, quarter-Kelly, shared exposure room).
+
+**Learning.** Every priced market (not only the ones bet on) is scored when it settles, so trust is learned without selection bias; per-station forecast bias is learned from observed highs; trust starts at 20% instead of 30%.
+
+**Page.** Status strip (Auto, market counts per venue, forecast sources, 429 notices), P&L curve, "why not betting" bars, city x day forecast outlook grid, per-event probability chart (model per degree, market bucket segments, forecast mean, day-so-far line), model-vs-market scorecard and calibration chart, P&L by city, open-bet outlook (expected, best, worst), bets with win/lose payoff bars.
+
+Also: header now shows `app 0.8.0` so you can tell which build a server runs.
