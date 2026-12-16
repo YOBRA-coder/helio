@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { writeAtomic } from "../trading/desk-io.ts";
 import { exposureOf } from "../trading/ledger.ts";
 import type { DeskCommand, DeskCore } from "../trading/types.ts";
-import { learn, newWeatherState, planBets, resolveOpen, scan, type Account, type Board, type WeatherState } from "./desk.ts";
+import { learn, newWeatherState, normalizeState, planBets, resolveOpen, scan, type Account, type Board, type WeatherState } from "./desk.ts";
 import { flushForecastCache, forecastStatus, loadForecastCache } from "./forecast.ts";
 
 export const WEATHER_SCAN_MS = 5 * 60_000;
@@ -19,9 +19,11 @@ export interface WeatherFile {
 
 export async function readWeather(dir: string): Promise<WeatherFile | null> {
   try {
-    const j = JSON.parse(await readFile(join(dir, "weather.json"), "utf8")) as WeatherFile;
-    if (!j || !j.state || !Array.isArray(j.state.scores)) return null;
-    return { ...j, backoffs: j.backoffs ?? [], idleReason: j.idleReason ?? null };
+    const j = JSON.parse(await readFile(join(dir, "weather.json"), "utf8")) as Partial<WeatherFile>;
+    const state = normalizeState(j?.state);
+    // a file from an older version reads as "no file": the next scan writes a current one
+    if (!state) return null;
+    return { state, board: j.board && Array.isArray(j.board.groups) ? j.board : null, backoffs: Array.isArray(j.backoffs) ? j.backoffs : [], idleReason: j.idleReason ?? null };
   } catch {
     return null;
   }

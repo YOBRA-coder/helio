@@ -48,7 +48,9 @@ function WeatherPage() {
   const file = view?.file ?? null;
   const st = file?.state ?? null;
   const board = file?.board ?? null;
-  const groups = useMemo(() => (board?.groups ?? []).filter((g) => g.daysAhead >= 0 && g.rows.length > 0), [board]);
+  // every day still ahead (so "no data" cells show up in the outlook), and only the ones with priced buckets for the detail
+  const allGroups = useMemo(() => (board?.groups ?? []).filter((g) => g.daysAhead >= 0 && g.daysAhead <= 3), [board]);
+  const groups = useMemo(() => allGroups.filter((g) => g.rows.length > 0), [allGroups]);
   const sum = useMemo(() => summarizeBets(bets), [bets]);
   const outlook = useMemo(() => openOutlook(bets), [bets]);
   const curve = useMemo(() => pnlCurve(bets), [bets]);
@@ -94,7 +96,7 @@ function WeatherPage() {
           </div>
 
           <Panel title="Forecast outlook" action={<span className="text-xs text-muted">tap a cell for the detail</span>}>
-            <Outlook groups={groups} selected={selected?.key ?? null} onPick={setSel} />
+            <Outlook groups={allGroups} selected={selected?.key ?? null} onPick={(k) => setSel(groups.some((g) => g.key === k) ? k : sel)} />
           </Panel>
 
           {selected && <Detail g={selected} />}
@@ -156,8 +158,8 @@ function StatusStrip({ file, mode }: { file: WeatherView["file"]; mode: string }
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <Pill tone={mode === "auto" ? "good" : "neutral"}>{mode === "auto" ? "Auto on: bets are placed" : "Auto off: showing only"}</Pill>
-        <Pill>{`Kalshi ${st?.counts.kalshi ?? 0} markets`}</Pill>
-        <Pill tone={st && st.counts.polymarket === 0 ? "bad" : "neutral"}>{`Polymarket ${st?.counts.polymarket ?? 0} markets`}</Pill>
+        <Pill>{`Kalshi ${st?.counts?.kalshi ?? 0} markets`}</Pill>
+        <Pill tone={st && (st.counts?.polymarket ?? 0) === 0 ? "bad" : "neutral"}>{`Polymarket ${st?.counts?.polymarket ?? 0} markets`}</Pill>
         <Pill tone={none ? "bad" : live ? "good" : "neutral"}>{`Forecasts: ${live} live${fb ? ` · ${fb} fallback` : ""}${none ? ` · ${none} missing` : ""}`}</Pill>
         <Pill>{st?.lastScanAt ? `scanned ${new Date(st.lastScanAt).toLocaleTimeString()}` : "not scanned yet"}</Pill>
       </div>
@@ -265,11 +267,12 @@ function Detail({ g }: { g: BoardGroup }) {
   const W = 640;
   const H = 210;
   const pad = { l: 34, r: 10, t: 12, b: 40 };
-  const degs = g.curve.map((c) => c[0]);
+  const curveData = g.curve ?? [];
+  const degs = curveData.map((c) => c[0]);
   const lo = Math.min(...degs, ...g.rows.map((r) => r.m.bucket.lo ?? 999).filter((v) => v < 999));
   const hi = Math.max(...degs, ...g.rows.map((r) => r.m.bucket.hi ?? -999).filter((v) => v > -999));
   const n = Math.max(1, hi - lo + 1);
-  const maxP = Math.max(0.05, ...g.curve.map((c) => c[1]), ...g.rows.map((r) => r.pMarket / Math.max(1, (r.m.bucket.hi ?? hi) - (r.m.bucket.lo ?? lo) + 1)));
+  const maxP = Math.max(0.05, ...curveData.map((c) => c[1]), ...g.rows.map((r) => r.pMarket / Math.max(1, (r.m.bucket.hi ?? hi) - (r.m.bucket.lo ?? lo) + 1)));
   const x = (d: number) => pad.l + ((d - lo + 0.5) / n) * (W - pad.l - pad.r);
   const bw = Math.max(2, ((W - pad.l - pad.r) / n) * 0.8);
   const y = (p: number) => pad.t + (1 - p / maxP) * (H - pad.t - pad.b);
@@ -284,10 +287,10 @@ function Detail({ g }: { g: BoardGroup }) {
         {g.obsSource ? ` Day so far: ${g.maxSoFar != null ? `${Math.round(g.maxSoFar)}°F` : "no reading"} (${g.obsSource}${g.obsOfficial ? "" : ", not the station's own report"}).` : ""}
       </p>
       {g.note && <p className="mt-1 text-xs text-danger">{g.note}</p>}
-      {g.curve.length > 0 && (
+      {curveData.length > 0 && (
         <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 w-full" role="img" aria-label="Probability of each whole-degree high">
           <text x={pad.l} y={10} fontSize={11} className="fill-muted">Where the model thinks the high will land (probability per whole degree)</text>
-          {g.curve.map(([d, p]) => (
+          {curveData.map(([d, p]) => (
             <rect key={d} x={x(d) - bw / 2} y={y(p)} width={bw} height={H - pad.b - y(p)} className="fill-primary" opacity={0.75}><title>{`${d}°F: ${(p * 100).toFixed(1)}%`}</title></rect>
           ))}
           {g.rows.map((r) => {

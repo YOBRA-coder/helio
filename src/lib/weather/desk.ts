@@ -64,7 +64,12 @@ export interface WScore {
   bet: boolean;
 }
 
+/** Bump when the saved shape changes. Older files are not read as if they were current: they are started fresh. */
+export const WEATHER_STATE_VERSION = 2;
+
 export interface WeatherState {
+  /** shape version of this saved state */
+  v: number;
   cfg: WeatherConfig;
   scores: WScore[];
   trust: number;
@@ -79,8 +84,30 @@ export interface WeatherState {
   counts: { kalshi: number; polymarket: number };
 }
 
+/**
+ * A state read from disk, made safe: anything from an older version (0.7 kept bets and a private balance here, with a
+ * different shape and looser limits) is dropped and replaced by a fresh, current state instead of being half-read.
+ */
+export function normalizeState(raw: unknown): WeatherState | null {
+  const r = raw as Partial<WeatherState> | null;
+  if (!r || typeof r !== "object" || r.v !== WEATHER_STATE_VERSION) return null;
+  const base = newWeatherState();
+  return {
+    ...base,
+    ...r,
+    cfg: { ...DEFAULT_WEATHER, ...(r.cfg ?? {}) },
+    scores: Array.isArray(r.scores) ? r.scores : [],
+    bias: r.bias && typeof r.bias === "object" ? r.bias : {},
+    fc: r.fc && typeof r.fc === "object" ? r.fc : {},
+    biasDone: r.biasDone && typeof r.biasDone === "object" ? r.biasDone : {},
+    counts: { kalshi: Number(r.counts?.kalshi) || 0, polymarket: Number(r.counts?.polymarket) || 0 },
+    trustInfo: { ...base.trustInfo, ...(r.trustInfo ?? {}) },
+    trust: Number.isFinite(r.trust) ? (r.trust as number) : base.trust,
+  };
+}
+
 export const newWeatherState = (cfg: WeatherConfig = DEFAULT_WEATHER): WeatherState => ({
-  cfg, scores: [], trust: 0.2, trustInfo: { n: 0, modelBrier: null, marketBrier: null, blendBrier: null }, bias: {}, fc: {}, biasDone: {}, lastScanAt: 0, scanError: null, counts: { kalshi: 0, polymarket: 0 },
+  v: WEATHER_STATE_VERSION, cfg, scores: [], trust: 0.2, trustInfo: { n: 0, modelBrier: null, marketBrier: null, blendBrier: null }, bias: {}, fc: {}, biasDone: {}, lastScanAt: 0, scanError: null, counts: { kalshi: 0, polymarket: 0 },
 });
 
 /** What the shared account can give the weather desk right now. */

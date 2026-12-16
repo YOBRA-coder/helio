@@ -224,3 +224,31 @@ test("end to end with fake venues: scan -> price -> shared-account bet; today is
     globalThis.fetch = realFetch;
   }
 });
+
+import { writeFile } from "node:fs/promises";
+import { readWeather } from "./runner.ts";
+
+test("a weather.json saved by 0.7 (different shape) no longer crashes the page or stalls the worker", async () => {
+  const dir = join(await mkdtemp(join(tmpdir(), "helios-wx-")), "users", "old");
+  const { mkdir } = await import("node:fs/promises");
+  await mkdir(dir, { recursive: true });
+  // what 0.7 wrote: its own balance and bets, no `v`, no `counts`, no `fc`, looser limits
+  const old = { state: { cfg: { enabled: true, startingCash: 1000, maxStake: 25, maxExposure: 150, minEdge: 0.04 }, cash: 600, bets: [{ id: "x", status: "settled", pnl: -25 }], scores: [{ at: 1, marketId: "m", platform: "kalshi", pModel: 0.5, pMarket: 0.5, yes: null }], trust: 0.3, trustInfo: { n: 0, modelBrier: null, marketBrier: null, blendBrier: null }, bias: {}, lastScanAt: 1, scanError: null }, board: { at: 1, groups: [{ key: "k", rows: [{}] }], errors: [] } };
+  await writeFile(join(dir, "weather.json"), JSON.stringify(old));
+  assert.equal(await readWeather(dir), null, "read as 'no file yet', never half-read");
+
+  // and the worker's tick starts fresh over it and rewrites a current file
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({ markets: [] }), { status: 200 })) as typeof fetch;
+  try {
+    const runner = new WeatherRunner(dir, () => Date.now());
+    await runner.tick({ auto: true, core: makeCore(Date.now()), inject: () => {} });
+    const fresh = await readWeather(dir);
+    assert.ok(fresh, "a current file was written");
+    assert.equal(fresh?.state.v, 2);
+    assert.equal(fresh?.state.cfg.maxStake, 10, "the new, safer limits apply, not the old looser ones");
+    assert.equal(fresh?.state.counts.kalshi, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

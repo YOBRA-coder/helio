@@ -39,3 +39,6 @@
 **Page.** Status strip (Auto, market counts per venue, forecast sources, 429 notices), P&L curve, "why not betting" bars, city x day forecast outlook grid, per-event probability chart (model per degree, market bucket segments, forecast mean, day-so-far line), model-vs-market scorecard and calibration chart, P&L by city, open-bet outlook (expected, best, worst), bets with win/lose payoff bars.
 
 Also: header now shows `app 0.8.0` so you can tell which build a server runs.
+
+## 0.8.1 (fix: Weather page "Cannot read properties of undefined (reading 'kalshi')")
+0.8.0 read the `weather.json` that 0.7 had saved as if it were current. That file has a different shape (no `counts`, its own balance and bets), so the page crashed and the worker's weather step failed on every pass, which meant the file was never rewritten. Saved weather state now carries a version; anything older is treated as "no file" and a fresh current one is written on the next scan (within 5 minutes). The old 0.7 weather bets belonged to its separate $1,000 balance and are not carried over. The page also tolerates missing fields, and "no data" days now show in the outlook grid.
